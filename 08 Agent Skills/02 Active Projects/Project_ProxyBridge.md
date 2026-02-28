@@ -1,0 +1,12 @@
+# 🔗 Project Node: ProxyBridge
+- **Status:** ✅ Fully Operational & Performance Verified (2026-02-28)
+- **Purpose:** Middleware for `gemini-cli` to access Google Search via Serper.dev.
+- **Endpoint:** `http://localhost:8000`
+- **Verification History:**
+  - [Fix] Resolved 404 & API Key issues via Hard-coding.
+  - [Test] Successfully used `Invoke-RestMethod` to trigger Serper search for "ราคาทองวันนี้".
+  - [Live Use] ค้นคว้าข้อมูล Niche Products Batch 02 โดยตัด Token จาก Serper.dev สำเร็จจริง (Confirmed by User observation).
+- **Instructions:** 
+  - Navigate to `C:\Host\03 Projects\ProxyBridge`
+  - Run `.\.venv\Scripts\python.exe main.py`
+  - ยืนยันว่าหน้า Dashboard ของ Serper.dev มีการใช้งานเพิ่มขึ้น

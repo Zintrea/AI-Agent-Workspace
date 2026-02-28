@@ -1,0 +1,539 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, ScatterChart, Scatter, ZAxis } from 'recharts';
+import { Upload, Trash2, Plus, FileText, Activity, Save, Calculator, Download } from 'lucide-react';
+
+// --- Matrix & Regression Logic (Self-contained implementation) ---
+
+const Matrix = {
+  transpose: (matrix: number[][]) => {
+    return matrix[0].map((_, colIndex) => matrix.map(row => row[colIndex]));
+  },
+  multiply: (a: number[][], b: number[][]) => {
+    const aRows = a.length, aCols = a[0].length, bCols = b[0].length;
+    const m = new Array(aRows).fill(0).map(() => new Array(bCols).fill(0));
+    for (let r = 0; r < aRows; ++r) {
+      for (let c = 0; c < bCols; ++c) {
+        for (let i = 0; i < aCols; ++i) {
+          m[r][c] += a[r][i] * b[i][c];
+        }
+      }
+    }
+    return m;
+  },
+  invert: (m: number[][]) => {
+    // Gaussian elimination
+    const n = m.length;
+    const size = 2 * n;
+    const a = m.map(row => [...row, ...new Array(n).fill(0).map((_, i) => (i === m.indexOf(row) ? 1 : 0))]);
+    
+    for (let i = 0; i < n; i++) {
+      let pivot = a[i][i];
+      if (Math.abs(pivot) < 1e-8) return null; // Singular matrix
+      for (let j = 0; j < size; j++) a[i][j] /= pivot;
+      for (let k = 0; k < n; k++) {
+        if (k !== i) {
+          const factor = a[k][i];
+          for (let j = 0; j < size; j++) a[k][j] -= factor * a[i][j];
+        }
+      }
+    }
+    return a.map(row => row.slice(n));
+  }
+};
+
+const calculateRegression = (data: ExperimentData[], type: 'linear' | 'polynomial') => {
+  if (data.length < 3) return null;
+
+  let X: number[][] = [];
+  let Y: number[][] = [];
+
+  if (type === 'linear') {
+    // Model: y = b0 + b1*A + b2*B
+    X = data.map(d => [1, d.A, d.B]);
+  } else {
+    // Model: y = b0 + b1*A + b2*B + b3*A^2 + b4*B^2 + b5*A*B
+    X = data.map(d => [1, d.A, d.B, d.A * d.A, d.B * d.B, d.A * d.B]);
+  }
+  Y = data.map(d => [d.Y]);
+
+  try {
+    const XT = Matrix.transpose(X);
+    const XTX = Matrix.multiply(XT, X);
+    const XTXInv = Matrix.invert(XTX);
+    
+    if (!XTXInv) return null; // Cannot invert
+    
+    const XTY = Matrix.multiply(XT, Y);
+    const Beta = Matrix.multiply(XTXInv, XTY);
+    
+    return Beta.map(row => row[0]);
+  } catch (e) {
+    console.error("Regression failed", e);
+    return null;
+  }
+};
+
+// --- Types & Interfaces ---
+
+interface ExperimentData {
+  id: string;
+  A: number; // Arm Length (cm)
+  B: number; // Angle (degrees)
+  C: 'C1' | 'C2'; // Ball Type
+  Y: number; // Distance (cm)
+}
+
+// --- Main Component ---
+
+export default function BallImpactDashboard() {
+  // State
+  const [data, setData] = useState<ExperimentData[]>([
+    // Initial Mock Data to show functionality
+    { id: '1', A: 30, B: 45, C: 'C1', Y: 85 },
+    { id: '2', A: 30, B: 90, C: 'C1', Y: 120 },
+    { id: '3', A: 40, B: 45, C: 'C1', Y: 95 },
+    { id: '4', A: 40, B: 90, C: 'C1', Y: 150 },
+    { id: '5', A: 35, B: 65, C: 'C1', Y: 110 },
+    { id: '6', A: 30, B: 45, C: 'C2', Y: 90 },
+    { id: '7', A: 40, B: 135, C: 'C2', Y: 160 },
+  ]);
+
+  const [activeTab, setActiveTab] = useState<'input' | 'dashboard'>('dashboard');
+  const [selectedBall, setSelectedBall] = useState<'C1' | 'C2'>('C1');
+  const [regType, setRegType] = useState<'linear' | 'polynomial'>('linear');
+  
+  // Input Form State
+  const [inputA, setInputA] = useState<string>('');
+  const [inputB, setInputB] = useState<string>('');
+  const [inputY, setInputY] = useState<string>('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Prediction State
+  const [predictA, setPredictA] = useState<number>(35);
+  const [predictB, setPredictB] = useState<number>(90);
+
+  // --- Helpers ---
+
+  const filteredData = useMemo(() => data.filter(d => d.C === selectedBall), [data, selectedBall]);
+
+  const coefficients = useMemo(() => calculateRegression(filteredData, regType), [filteredData, regType]);
+
+  const predict = (A: number, B: number, coeffs: number[] | null, type: 'linear' | 'polynomial') => {
+    if (!coeffs) return 0;
+    if (type === 'linear') {
+      return coeffs[0] + coeffs[1] * A + coeffs[2] * B;
+    } else {
+      return coeffs[0] + coeffs[1] * A + coeffs[2] * B + coeffs[3] * A * A + coeffs[4] * B * B + coeffs[5] * A * B;
+    }
+  };
+
+  const handleAddData = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputA || !inputB || !inputY) return;
+    const newData: ExperimentData = {
+      id: Date.now().toString(),
+      A: parseFloat(inputA),
+      B: parseFloat(inputB),
+      C: selectedBall,
+      Y: parseFloat(inputY)
+    };
+    setData([...data, newData]);
+    setInputA(''); setInputB(''); setInputY('');
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const text = event.target?.result as string;
+      const lines = text.split('\n');
+      const parsedData: ExperimentData[] = [];
+      
+      // Simple CSV parser: expects header A,B,C,Y or just values
+      lines.forEach((line, idx) => {
+        if (idx === 0 && line.toLowerCase().includes('a')) return; // Skip header
+        const parts = line.split(',').map(p => p.trim());
+        if (parts.length >= 4) {
+          const A = parseFloat(parts[0]);
+          const B = parseFloat(parts[1]);
+          const C = parts[2].toUpperCase().includes('C2') ? 'C2' : 'C1';
+          const Y = parseFloat(parts[3]);
+          if (!isNaN(A) && !isNaN(B) && !isNaN(Y)) {
+            parsedData.push({ id: `csv-${Date.now()}-${idx}`, A, B, C: C as 'C1'|'C2', Y });
+          }
+        }
+      });
+      
+      if (parsedData.length > 0) {
+        setData(prev => [...prev, ...parsedData]);
+        alert(`นำเข้าข้อมูลสำเร็จ ${parsedData.length} รายการ`);
+      } else {
+        alert('รูปแบบไฟล์ไม่ถูกต้อง หรือไม่มีข้อมูล');
+      }
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleClearData = () => {
+    if (confirm('คุณแน่ใจหรือไม่ที่จะลบข้อมูลทั้งหมด?')) {
+      setData([]);
+    }
+  };
+
+  const downloadTemplate = () => {
+    const csvContent = "data:text/csv;charset=utf-8,A (cm),B (degree),C (Type),Y (Distance)\n30,45,C1,80\n32.5,55,C1,85\n35,65,C2,90";
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", "template_ball_impact.csv");
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // --- Render Sections ---
+
+  const renderSidebar = () => (
+    <div className="w-full md:w-64 bg-slate-800 text-white p-6 flex flex-col gap-4 shadow-xl shrink-0">
+      <h1 className="text-xl font-bold flex items-center gap-2">
+        <Activity className="text-yellow-400" />
+        Ball Impact Lab
+      </h1>
+      
+      <div className="flex flex-col gap-2 mt-4">
+        <button 
+          onClick={() => setActiveTab('dashboard')}
+          className={`p-3 rounded-lg text-left flex items-center gap-3 transition-colors ${activeTab === 'dashboard' ? 'bg-yellow-500 text-slate-900 font-bold' : 'hover:bg-slate-700'}`}
+        >
+          <Activity size={18} />
+          <span>Dashboard & Analysis</span>
+        </button>
+        <button 
+          onClick={() => setActiveTab('input')}
+          className={`p-3 rounded-lg text-left flex items-center gap-3 transition-colors ${activeTab === 'input' ? 'bg-yellow-500 text-slate-900 font-bold' : 'hover:bg-slate-700'}`}
+        >
+          <FileText size={18} />
+          <span>จัดการข้อมูล (Data)</span>
+        </button>
+      </div>
+
+      <div className="mt-auto pt-6 border-t border-slate-700">
+        <p className="text-xs text-slate-400 mb-2">เลือกชนิดลูกบอลที่แสดงผล:</p>
+        <div className="flex bg-slate-900 rounded-lg p-1">
+          <button 
+            onClick={() => setSelectedBall('C1')}
+            className={`flex-1 py-2 rounded-md text-sm transition-all ${selectedBall === 'C1' ? 'bg-blue-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+          >
+            C1 (เบา)
+          </button>
+          <button 
+            onClick={() => setSelectedBall('C2')}
+            className={`flex-1 py-2 rounded-md text-sm transition-all ${selectedBall === 'C2' ? 'bg-green-500 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+          >
+            C2 (ยาง)
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderInputTab = () => (
+    <div className="p-6 max-w-4xl mx-auto space-y-6">
+      <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
+          <Plus size={20} className="text-blue-500" />
+          เพิ่มข้อมูล (Manual Entry)
+        </h2>
+        <form onSubmit={handleAddData} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+          <div>
+            <label className="block text-sm font-medium text-slate-600 mb-1">ความยาว A (cm)</label>
+            <input 
+              type="number" step="0.1" required
+              value={inputA} onChange={e => setInputA(e.target.value)}
+              className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="เช่น 30, 32.5"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-600 mb-1">มุมปล่อย B (องศา)</label>
+            <input 
+              type="number" step="1" required
+              value={inputB} onChange={e => setInputB(e.target.value)}
+              className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="เช่น 45, 90"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-600 mb-1">ระยะทาง Y (cm)</label>
+            <input 
+              type="number" step="0.1" required
+              value={inputY} onChange={e => setInputY(e.target.value)}
+              className="w-full p-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="ผลการทดลอง"
+            />
+          </div>
+          <button type="submit" className="bg-blue-600 hover:bg-blue-700 text-white font-medium p-2 rounded-lg flex items-center justify-center gap-2 transition-colors">
+            <Save size={18} /> บันทึก
+          </button>
+        </form>
+      </div>
+
+      <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <div className="flex justify-between items-center mb-4">
+          <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+            <Upload size={20} className="text-green-500" />
+            นำเข้าไฟล์ CSV
+          </h2>
+          <button onClick={downloadTemplate} className="text-sm text-blue-600 hover:underline flex items-center gap-1">
+            <Download size={14} /> โหลด Template
+          </button>
+        </div>
+        <div className="border-2 border-dashed border-slate-300 rounded-xl p-8 text-center bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer" onClick={() => fileInputRef.current?.click()}>
+          <input 
+            type="file" accept=".csv" 
+            ref={fileInputRef} onChange={handleFileUpload} 
+            className="hidden" 
+          />
+          <Upload className="mx-auto h-10 w-10 text-slate-400 mb-3" />
+          <p className="text-slate-600 font-medium">คลิกเพื่อเลือกไฟล์ CSV หรือลากไฟล์มาวางที่นี่</p>
+          <p className="text-xs text-slate-400 mt-1">Format: A, B, C, Y (ไม่ต้องครบ 360 ค่า)</p>
+        </div>
+      </div>
+
+      <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <div className="flex justify-between items-center mb-4">
+          <h2 className="text-lg font-bold text-slate-800">รายการข้อมูล ({data.length})</h2>
+          <button onClick={handleClearData} className="text-red-500 hover:text-red-700 text-sm flex items-center gap-1">
+            <Trash2 size={16} /> ล้างข้อมูลทั้งหมด
+          </button>
+        </div>
+        <div className="overflow-x-auto max-h-96 overflow-y-auto">
+          <table className="w-full text-sm text-left text-slate-600">
+            <thead className="text-xs text-slate-700 uppercase bg-slate-100 sticky top-0">
+              <tr>
+                <th className="px-6 py-3">ID</th>
+                <th className="px-6 py-3">ลูกบอล (C)</th>
+                <th className="px-6 py-3">ความยาว A (cm)</th>
+                <th className="px-6 py-3">มุม B (deg)</th>
+                <th className="px-6 py-3">ระยะ Y (cm)</th>
+                <th className="px-6 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((item, idx) => (
+                <tr key={item.id} className="bg-white border-b hover:bg-slate-50">
+                  <td className="px-6 py-2">{idx + 1}</td>
+                  <td className="px-6 py-2 font-medium">
+                    <span className={`px-2 py-1 rounded text-xs ${item.C === 'C1' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'}`}>
+                      {item.C}
+                    </span>
+                  </td>
+                  <td className="px-6 py-2">{item.A}</td>
+                  <td className="px-6 py-2">{item.B}</td>
+                  <td className="px-6 py-2 font-bold">{item.Y}</td>
+                  <td className="px-6 py-2 text-right">
+                    <button 
+                      onClick={() => setData(data.filter(d => d.id !== item.id))}
+                      className="text-red-500 hover:text-red-700"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {data.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="text-center py-8 text-slate-400">ไม่มีข้อมูล กรุณาเพิ่มข้อมูล</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderDashboardTab = () => (
+    <div className="p-6 max-w-6xl mx-auto space-y-6">
+      
+      {/* Header Stats */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div className="text-slate-500 text-sm">จำนวนข้อมูล ({selectedBall})</div>
+          <div className="text-3xl font-bold text-slate-800">{filteredData.length} <span className="text-sm font-normal text-slate-400">/ 360 (target)</span></div>
+          <div className="w-full bg-slate-100 rounded-full h-2 mt-2">
+            <div className="bg-blue-500 h-2 rounded-full" style={{ width: `${Math.min(100, (filteredData.length / 360) * 100)}%` }}></div>
+          </div>
+        </div>
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div className="text-slate-500 text-sm">ประเภทลูกบอล</div>
+          <div className={`text-3xl font-bold ${selectedBall === 'C1' ? 'text-blue-600' : 'text-green-600'}`}>
+            {selectedBall === 'C1' ? 'C1 (Light Ball)' : 'C2 (Rubber Ball)'}
+          </div>
+          <div className="text-xs text-slate-400 mt-1">เปลี่ยนประเภทได้ที่เมนูด้านซ้าย</div>
+        </div>
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div className="text-slate-500 text-sm">Model Type</div>
+          <div className="flex items-center gap-2 mt-1">
+             <select 
+              value={regType} 
+              onChange={(e) => setRegType(e.target.value as any)}
+              className="bg-slate-100 border border-slate-300 text-slate-900 text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5"
+            >
+              <option value="linear">Multiple Linear Regression</option>
+              <option value="polynomial">Polynomial Regression (Deg 2 + Interaction)</option>
+            </select>
+          </div>
+          <div className="text-xs text-slate-400 mt-1">
+            {regType === 'linear' ? 'Y = B0 + B1*A + B2*B' : 'Y = B0 + B1*A + ... + B5*A*B'}
+          </div>
+        </div>
+      </div>
+
+      {/* Regression Results */}
+      <div className="bg-slate-900 text-white p-6 rounded-xl shadow-lg">
+        <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
+          <Calculator className="text-yellow-400" />
+          ผลการวิเคราะห์สมการถดถอย (Regression Analysis)
+        </h2>
+        {filteredData.length < 3 ? (
+          <div className="text-slate-400 text-center py-4 bg-slate-800 rounded-lg">
+            ต้องการข้อมูลอย่างน้อย 3 จุดเพื่อคำนวณสมการ
+          </div>
+        ) : coefficients ? (
+          <div className="space-y-4">
+            <div className="bg-slate-800 p-4 rounded-lg font-mono text-sm md:text-base break-words overflow-x-auto">
+              <span className="text-yellow-400 font-bold">Y = </span>
+              {coefficients[0].toFixed(4)}
+              <span className="text-blue-400"> + ({coefficients[1].toFixed(4)})A</span>
+              <span className="text-green-400"> + ({coefficients[2].toFixed(4)})B</span>
+              {regType === 'polynomial' && (
+                <>
+                  <span className="text-purple-400"> + ({coefficients[3].toFixed(5)})A²</span>
+                  <span className="text-orange-400"> + ({coefficients[4].toFixed(5)})B²</span>
+                  <span className="text-pink-400"> + ({coefficients[5].toFixed(5)})A*B</span>
+                </>
+              )}
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-center text-xs text-slate-400">
+              <div className="bg-slate-800 p-2 rounded">Intercept (B0)<br/><span className="text-white text-sm">{coefficients[0].toFixed(3)}</span></div>
+              <div className="bg-slate-800 p-2 rounded">A (B1)<br/><span className="text-white text-sm">{coefficients[1].toFixed(3)}</span></div>
+              <div className="bg-slate-800 p-2 rounded">B (B2)<br/><span className="text-white text-sm">{coefficients[2].toFixed(3)}</span></div>
+              {regType === 'polynomial' && (
+                <>
+                  <div className="bg-slate-800 p-2 rounded">A² (B3)<br/><span className="text-white text-sm">{coefficients[3].toFixed(4)}</span></div>
+                  <div className="bg-slate-800 p-2 rounded">B² (B4)<br/><span className="text-white text-sm">{coefficients[4].toFixed(4)}</span></div>
+                  <div className="bg-slate-800 p-2 rounded">AB (B5)<br/><span className="text-white text-sm">{coefficients[5].toFixed(4)}</span></div>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="text-red-400">เกิดข้อผิดพลาดในการคำนวณ (Matrix Singular or insufficient data)</div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        {/* Prediction Tool */}
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+          <h3 className="font-bold text-slate-800 mb-4 text-lg">เครื่องมือทำนายผล (Prediction)</h3>
+          <div className="space-y-6">
+            <div>
+              <label className="flex justify-between text-sm font-medium text-slate-700 mb-1">
+                <span>ความยาวก้าน A (cm)</span>
+                <span className="text-blue-600 font-bold">{predictA} cm</span>
+              </label>
+              <input 
+                type="range" min="30" max="40" step="0.5"
+                value={predictA} onChange={e => setPredictA(parseFloat(e.target.value))}
+                className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600"
+              />
+              <div className="flex justify-between text-xs text-slate-400 mt-1"><span>30</span><span>35</span><span>40</span></div>
+            </div>
+            
+            <div>
+              <label className="flex justify-between text-sm font-medium text-slate-700 mb-1">
+                <span>มุมปล่อย B (degree)</span>
+                <span className="text-green-600 font-bold">{predictB}°</span>
+              </label>
+              <input 
+                type="range" min="45" max="155" step="1"
+                value={predictB} onChange={e => setPredictB(parseFloat(e.target.value))}
+                className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-green-600"
+              />
+              <div className="flex justify-between text-xs text-slate-400 mt-1"><span>45</span><span>100</span><span>155</span></div>
+            </div>
+
+            <div className="bg-blue-50 border border-blue-100 p-4 rounded-xl text-center">
+              <p className="text-blue-600 text-sm font-medium mb-1">ระยะทางที่คาดการณ์ (Predicted Y)</p>
+              <p className="text-4xl font-extrabold text-blue-800">
+                {predict(predictA, predictB, coefficients, regType).toFixed(2)} <span className="text-lg font-normal">cm</span>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Chart */}
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col">
+          <h3 className="font-bold text-slate-800 mb-4 text-lg">แนวโน้มข้อมูล (Data Trend)</h3>
+          <div className="flex-1 w-full min-h-[300px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <ScatterChart margin={{ top: 20, right: 20, bottom: 20, left: 20 }}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis 
+                  type="number" 
+                  dataKey="B" 
+                  name="Angle" 
+                  unit="°" 
+                  domain={[40, 160]} 
+                  label={{ value: 'มุมปล่อย (B)', position: 'bottom', offset: 0 }}
+                />
+                <YAxis 
+                  type="number" 
+                  dataKey="Y" 
+                  name="Distance" 
+                  unit="cm" 
+                  domain={['auto', 'auto']}
+                  label={{ value: 'ระยะทาง (Y)', angle: -90, position: 'insideLeft' }}
+                />
+                <RechartsTooltip cursor={{ strokeDasharray: '3 3' }} />
+                <Legend />
+                <Scatter name={`ข้อมูลจริง ${selectedBall}`} data={filteredData} fill={selectedBall === 'C1' ? '#3b82f6' : '#22c55e'} />
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="text-xs text-center text-slate-400 mt-2">กราฟแสดงความสัมพันธ์ระหว่าง มุมปล่อย (แกน X) และ ระยะทาง (แกน Y) จากทุกความยาวก้าน</p>
+        </div>
+
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col md:flex-row min-h-screen bg-slate-50 font-sans text-slate-900">
+      {renderSidebar()}
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Mobile Header */}
+        <div className="md:hidden bg-slate-800 text-white p-4 flex justify-between items-center">
+          <span className="font-bold flex items-center gap-2"><Activity size={18} className="text-yellow-400"/> Ball Impact</span>
+          <select 
+            className="bg-slate-700 text-sm rounded px-2 py-1"
+            value={activeTab}
+            onChange={(e) => setActiveTab(e.target.value as any)}
+          >
+            <option value="dashboard">Dashboard</option>
+            <option value="input">Data Input</option>
+          </select>
+        </div>
+
+        <main className="flex-1 overflow-y-auto">
+          {activeTab === 'dashboard' ? renderDashboardTab() : renderInputTab()}
+        </main>
+      </div>
+    </div>
+  );
+}
